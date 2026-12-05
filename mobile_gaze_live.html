@@ -3,18 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>灵动眼 V5.4 · 原装 3D 扫描人头 (52路 ARKit + V1.2.1 引擎)</title>
+  <title>灵动眼 V5.5 · VRM 3D 虚拟人 + 习惯化引擎 (V1.2.1)</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-      background: radial-gradient(circle at 50% 38%, #222938 0%, #0d1118 100%);
+      background: radial-gradient(circle at 50% 38%, #1e293b 0%, #0b1120 100%);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       color: #e8edf5;
     }
     #canvas-container { position: fixed; inset: 0; touch-action: none; z-index: 1; }
 
-    /* 严禁 display:none，保持 2px 透明保活 */
     #cam-video {
       position: fixed; left: -10px; top: -10px; width: 2px; height: 2px;
       opacity: 0.01; pointer-events: none; z-index: -1;
@@ -54,35 +53,33 @@
     }
 
     #status-panel {
-      background: rgba(15, 20, 30, 0.78); backdrop-filter: blur(10px);
+      background: rgba(15, 20, 30, 0.80); backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
       border: 1px solid rgba(255,255,255,0.14); border-radius: 12px;
       padding: 7px 10px; font-size: 11px; line-height: 1.4;
       pointer-events: auto; max-width: calc(100% - 102px);
     }
-    .dot-row { display: flex; gap: 7px; align-items: center; margin-bottom: 4px; font-weight: 600; flex-wrap: wrap; }
+    .dot-row { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; font-weight: 600; flex-wrap: wrap; }
     .badge { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: #556070; }
     .dot.ok { background: #34d399; box-shadow: 0 0 6px #34d399; }
     .dot.warn { background: #fbbf24; box-shadow: 0 0 6px #fbbf24; }
     .dot.err { background: #f87171; }
-    #btn-switch-model {
-      margin-left: auto; background: rgba(56, 189, 248, 0.18);
-      border: 1px solid rgba(56, 189, 248, 0.45); color: #7dd3fc;
-      border-radius: 6px; padding: 2px 7px; font-size: 10px; font-weight: 600; cursor: pointer;
+    .mini-btn {
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.42); color: #7dd3fc;
+      border-radius: 6px; padding: 2px 6px; font-size: 10px; font-weight: 600; cursor: pointer;
     }
     #telemetry { color: #9fb0c7; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
 
-    /* 加载提示 */
     #loading-badge {
-      position: fixed; top: 96px; left: 50%; transform: translateX(-50%);
+      position: fixed; top: 98px; left: 50%; transform: translateX(-50%);
       z-index: 25; background: rgba(15, 23, 42, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.25);
       padding: 6px 14px; border-radius: 999px; font-size: 11px; color: #cbd5e1;
       pointer-events: none; transition: opacity 0.3s; white-space: nowrap;
     }
 
-    /* 启动摄像头按钮 */
     #start-overlay {
       position: fixed; bottom: 132px; left: 50%; transform: translateX(-50%);
       z-index: 30; text-align: center; pointer-events: none;
@@ -97,7 +94,6 @@
     }
     #btn-start:active { transform: scale(0.96); }
 
-    /* 底部交互控制区 */
     #bottom-controls {
       position: fixed; bottom: calc(env(safe-area-inset-bottom, 12px) + 10px);
       left: 12px; right: 12px; z-index: 20;
@@ -127,13 +123,15 @@
     .mood-pill.selected {
       background: #e2e8f0; color: #0f172a; border-color: #fff;
     }
+    #vrm-file-input { display: none; }
   </style>
 
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@2.1.2/lib/three-vrm.module.min.js"
       }
     }
   </script>
@@ -142,6 +140,7 @@
   <div id="canvas-container"></div>
   <div id="tap-reticle"></div>
   <video id="cam-video" autoplay playsinline muted></video>
+  <input id="vrm-file-input" type="file" accept=".vrm" />
 
   <!-- 顶部状态与画中画 -->
   <div id="top-bar">
@@ -155,20 +154,19 @@
         <span class="badge"><i id="dot-cam" class="dot"></i>CAM</span>
         <span class="badge"><i id="dot-face" class="dot"></i>FACE</span>
         <span class="badge"><i id="dot-mic" class="dot"></i>MIC</span>
-        <button id="btn-switch-model">切仿生眼</button>
+        <button id="btn-switch-model" class="mini-btn">切仿生眼</button>
+        <button id="btn-load-vrm" class="mini-btn">换VRM</button>
       </div>
-      <div id="telemetry">点击/拖动屏幕任意位置测试眼神...<br/>眼: (0°,0°) | 头: (0°,0°) | 歪头: 0°</div>
+      <div id="telemetry">点击/拖动屏幕任意位置测试眼神...<br/>眼: (0°,0°) | 头: (0°,0°) | 习惯化: 0%</div>
     </div>
   </div>
 
-  <div id="loading-badge">正在加载 3D 扫描人头 (facecap.glb)...</div>
+  <div id="loading-badge">正在加载 VRM 3D 虚拟人模型...</div>
 
-  <!-- 启动按钮 -->
   <div id="start-overlay">
     <button id="btn-start">启动摄像头与麦克风</button>
   </div>
 
-  <!-- 底部触控区 -->
   <div id="bottom-controls">
     <div class="btn-row">
       <button id="btn-think" class="hold-btn">按住思考 (拉满 Lₜ)</button>
@@ -185,9 +183,8 @@
   <script type="module">
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
-    import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 
     const safeNum = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, safeNum(v, lo)));
@@ -199,28 +196,30 @@
 
     // ==================== 1. 情绪调制预设 ====================
     const MOODS = {
-      normal:  { w1: 1.5, w2: 1.0, w3: 1.0, T: 0.24, inertia: 1.00, curious: 0.48, droop: 0.00, wide: 0.00, browDown: 0.00 },
-      alert:   { w1: 2.3, w2: 1.2, w3: 0.6, T: 0.28, inertia: 0.55, curious: 0.20, droop: 0.00, wide: 0.35, browDown: 0.25 },
-      tired:   { w1: 0.8, w2: 0.7, w3: 1.4, T: 0.19, inertia: 1.80, curious: 0.15, droop: 0.32, wide: 0.00, browDown: 0.10 },
-      curious: { w1: 2.0, w2: 1.1, w3: 0.9, T: 0.25, inertia: 0.85, curious: 0.80, droop: 0.00, wide: 0.18, browDown: 0.00 }
+      normal:  { w1: 1.5, w2: 1.0, w3: 1.0, T: 0.24, inertia: 1.00, curious: 0.48, droop: 0.00 },
+      alert:   { w1: 2.3, w2: 1.2, w3: 0.6, T: 0.28, inertia: 0.55, curious: 0.20, droop: 0.00 },
+      tired:   { w1: 0.8, w2: 0.7, w3: 1.4, T: 0.19, inertia: 1.80, curious: 0.15, droop: 0.30 },
+      curious: { w1: 2.0, w2: 1.1, w3: 0.9, T: 0.25, inertia: 0.85, curious: 0.80, droop: 0.00 }
     };
     let currentMood = MOODS.normal;
 
-    // ==================== 2. 状态总线 (State Bus) ====================
+    // ==================== 2. 共享状态总线 (State Bus + 动态习惯化 M_t) ====================
     const state = {
       activeModel: 'bionic',
-      facecapLoaded: false,
+      vrmLoaded: false,
       camReady: false,
       faceReady: false,
       micReady: false,
+      // 6 个空间锚点（新增 familiarity M_t，解决一直晃手死盯的问题）
       anchors: [
-        { name: '目标左眼', yaw: -3.2, pitch: 1.2, z: 0.70, comp: 1.0, surprise: 0.0, active: true },
-        { name: '目标右眼', yaw:  3.2, pitch: 1.2, z: 0.70, comp: 1.0, surprise: 0.0, active: true },
-        { name: '目标嘴部', yaw:  0.0, pitch: -4.2, z: 0.70, comp: 0.8, surprise: 0.0, active: true },
-        { name: '突发目标', yaw: 24.0, pitch: -4.0, z: 0.75, comp: 0.7, surprise: 0.0, active: false },
-        { name: '环境背景', yaw: -22.0, pitch: 4.0, z: 2.50, comp: 0.3, surprise: 0.0, active: true },
-        { name: '失焦虚空', yaw: -16.0, pitch: 16.0, z: 50.0, comp: 0.0, surprise: 0.0, active: true }
+        { name: '左眼', yaw: -3.2, pitch: 1.2, z: 0.70, comp: 1.0, surprise: 0.0, familiarity: 0.20, active: true },
+        { name: '右眼', yaw:  3.2, pitch: 1.2, z: 0.70, comp: 1.0, surprise: 0.0, familiarity: 0.20, active: true },
+        { name: '嘴部', yaw:  0.0, pitch: -4.2, z: 0.70, comp: 0.8, surprise: 0.0, familiarity: 0.35, active: true },
+        { name: '挥手', yaw: 24.0, pitch: -4.0, z: 0.75, comp: 0.7, surprise: 0.0, familiarity: 0.00, active: false },
+        { name: '背景', yaw: -22.0, pitch: 4.0, z: 2.50, comp: 0.3, surprise: 0.0, familiarity: 0.85, active: true },
+        { name: '失焦', yaw: -16.0, pitch: 16.0, z: 50.0, comp: 0.0, surprise: 0.0, familiarity: 1.00, active: true }
       ],
+      handMotionStreak: 0.0, // 连续晃手计时器，用于驱动习惯化 M_t
       faceBox: null,
       userDist: 0.70,
       micRms: 0.0,
@@ -254,80 +253,83 @@
       lastRelYaw: 0, lastRelPitch: 0
     };
 
-    // ==================== 3. Three.js 场景与影棚布光 ====================
+    // ==================== 3. Three.js 场景与布光 ====================
     const container = document.getElementById('canvas-container');
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 100);
-    camera.position.set(0, 0.04, 3.35);
+    const camera = new THREE.PerspectiveCamera(28, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 0.02, 1.35);
     camera.lookAt(0, 0.02, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.05;
     container.appendChild(renderer.domElement);
 
-    renderer.domElement.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      setDot('dot-model', 'err');
-    }, false);
-    renderer.domElement.addEventListener('webglcontextrestored', () => {
-      setDot('dot-model', 'ok');
-    }, false);
+    renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); setDot('dot-model', 'err'); }, false);
+    renderer.domElement.addEventListener('webglcontextrestored', () => { setDot('dot-model', 'ok'); }, false);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     pmremGenerator.dispose();
 
-    const keyLight = new THREE.DirectionalLight(0xfff5e8, 1.7);
-    keyLight.position.set(2.0, 2.6, 3.2);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.5);
+    keyLight.position.set(1.5, 2.2, 2.8);
     scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.7);
-    fillLight.position.set(-2.6, 0.6, 2.2);
+    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.65);
+    fillLight.position.set(-2.2, 0.5, 1.8);
     scene.add(fillLight);
-    const rimLight = new THREE.DirectionalLight(0xbae6fd, 1.0);
-    rimLight.position.set(0.0, 2.0, -2.8);
+    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.85);
+    rimLight.position.set(0.0, 1.8, -2.5);
     scene.add(rimLight);
 
-    const headPivot = new THREE.Group();
-    headPivot.position.set(0, -0.35, 0);
-    scene.add(headPivot);
+    // ==================== 4A. 精密工业仿生头（高辨识度秒开兜底） ====================
+    const bionicPivot = new THREE.Group();
+    bionicPivot.position.set(0, -0.14, 0);
+    scene.add(bionicPivot);
 
-    const headMount = new THREE.Group();
-    headMount.position.set(0, 0.35, 0);
-    headPivot.add(headMount);
+    const bionicGroup = new THREE.Group();
+    bionicGroup.position.set(0, 0.16, 0);
+    bionicGroup.scale.setScalar(0.36);
+    bionicPivot.add(bionicGroup);
 
-    // ==================== 4A. 备用精密金属仿生眼 ====================
-    function createIrisTexture() {
+    function createNaturalIrisTex() {
       const c = document.createElement('canvas');
       c.width = 256; c.height = 256;
       const ctx = c.getContext('2d');
       const cx = 128, cy = 128;
       const g = ctx.createRadialGradient(cx, cy, 20, cx, cy, 124);
-      g.addColorStop(0.0, '#070b12');
-      g.addColorStop(0.35, '#1e3a5f');
-      g.addColorStop(0.75, '#475569');
-      g.addColorStop(1.0, '#090e17');
+      g.addColorStop(0.0, '#090b10');
+      g.addColorStop(0.34, '#3b2f2f');
+      g.addColorStop(0.72, '#6b5344');
+      g.addColorStop(0.92, '#241c1a');
+      g.addColorStop(1.0, '#0c0a09');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 84; i++) {
+        const a = (i / 84) * Math.PI * 2;
+        ctx.strokeStyle = i % 2 ? 'rgba(214,185,155,0.18)' : 'rgba(20,14,12,0.22)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * 30, cy + Math.sin(a) * 30);
+        ctx.lineTo(cx + Math.cos(a) * 116, cy + Math.sin(a) * 116);
+        ctx.stroke();
+      }
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
       return tex;
     }
-    const irisTex = createIrisTexture();
+    const naturalIrisTex = createNaturalIrisTex();
 
-    const bionicGroup = new THREE.Group();
-    headMount.add(bionicGroup);
-
-    const shellMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.32, metalness: 0.55 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.75 });
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0x263142, roughness: 0.34, metalness: 0.45 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.26, metalness: 0.72 });
 
     const visorHead = new THREE.Mesh(new THREE.SphereGeometry(0.76, 40, 40), shellMat);
     visorHead.scale.set(0.92, 1.04, 0.90);
     bionicGroup.add(visorHead);
 
-    const browBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.62, 10, 16), trimMat);
+    const browBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.62, 10, 16), trimMat);
     browBridge.rotation.z = Math.PI / 2;
     browBridge.position.set(0, 0.27, 0.62);
     bionicGroup.add(browBridge);
@@ -337,7 +339,7 @@
       socket.position.set(xPos, 0.08, 0.54);
       bionicGroup.add(socket);
 
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.018, 16, 36), trimMat);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.016, 16, 36), trimMat);
       ring.position.z = 0.04;
       socket.add(ring);
 
@@ -358,7 +360,7 @@
 
       const iris = new THREE.Mesh(
         new THREE.CircleGeometry(0.082, 32),
-        new THREE.MeshStandardMaterial({ map: irisTex, roughness: 0.2 })
+        new THREE.MeshStandardMaterial({ map: naturalIrisTex, roughness: 0.22 })
       );
       iris.position.z = 0.159;
       eyeball.add(iris);
@@ -371,7 +373,7 @@
       eyeball.add(pupil);
 
       const catch1 = new THREE.Mesh(new THREE.CircleGeometry(0.014, 16), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      catch1.position.set(0.026, 0.028, 0.164);
+      catch1.position.set(0.025, 0.027, 0.164);
       eyeball.add(catch1);
 
       const upperLid = new THREE.Mesh(
@@ -392,119 +394,128 @@
     }
     const bionicEyes = { R: createBionicEye(-0.29), L: createBionicEye(0.29) };
 
-    // ==================== 4B. 加载 facecap.glb（100% 保留原装眼睛与材质） ====================
-    const facecapGroup = new THREE.Group();
-    facecapGroup.visible = false;
-    headMount.add(facecapGroup);
+    // ==================== 4B. VRM 3D 虚拟人加载与原生骨骼/眼球绑定 ====================
+    const vrmContainer = new THREE.Group();
+    vrmContainer.visible = false;
+    scene.add(vrmContainer);
 
-    const morphMeshes = [];
+    const lookAtTargetObj = new THREE.Object3D();
+    scene.add(lookAtTargetObj);
 
-    function setBS(canonicalName, value) {
-      const v = clamp(value, 0, 1);
-      for (const mesh of morphMeshes) {
-        const dict = mesh.morphTargetDictionary;
-        let idx = dict[canonicalName];
-        if (idx === undefined) {
-          const alt = canonicalName.endsWith('_L')
-            ? canonicalName.slice(0, -2) + 'Left'
-            : canonicalName.endsWith('_R')
-              ? canonicalName.slice(0, -2) + 'Right'
-              : canonicalName.replace(/Left$/, '_L').replace(/Right$/, '_R');
-          idx = dict[alt];
-        }
-        if (idx !== undefined) mesh.morphTargetInfluences[idx] = v;
+    let currentVrm = null;
+    let vrmHeadPos = new THREE.Vector3(0, 0.05, 0);
+
+    const gltfLoader = new GLTFLoader();
+    gltfLoader.register((parser) => new VRMLoaderPlugin(parser));
+
+    function mountVrm(gltf) {
+      if (currentVrm) {
+        vrmContainer.remove(currentVrm.scene);
+        VRMUtils.deepDispose(currentVrm.scene);
+        currentVrm = null;
       }
-    }
+      const vrm = gltf.userData.vrm;
+      if (!vrm) throw new Error('文件不含 VRM 数据');
 
-    function indexFacecapBlendShapes(model) {
-      morphMeshes.length = 0;
-      model.traverse((obj) => {
-        if (obj.isMesh && obj.morphTargetDictionary && obj.morphTargetInfluences) {
-          morphMeshes.push(obj);
-          if (obj.material) {
-            obj.material.roughness = Math.min(obj.material.roughness ?? 0.5, 0.42);
-            obj.material.metalness = 0.04;
-          }
-        }
-      });
+      VRMUtils.removeUnnecessaryVertices(gltf.scene);
+      VRMUtils.removeUnnecessaryJoints(gltf.scene);
+      VRMUtils.rotateVRM0(vrm); // 统一面向 +Z 摄像头方向
+
+      // 放松双臂，避免 T-Pose 穿帮
+      const lArm = vrm.humanoid?.getNormalizedBoneNode('leftUpperArm');
+      const rArm = vrm.humanoid?.getNormalizedBoneNode('rightUpperArm');
+      if (lArm) lArm.rotation.z = 1.25;
+      if (rArm) rArm.rotation.z = -1.25;
+
+      vrm.scene.updateMatrixWorld(true);
+      const headNode = vrm.humanoid?.getNormalizedBoneNode('head');
+      if (headNode) {
+        const wp = new THREE.Vector3();
+        headNode.getWorldPosition(wp);
+        // 把头部精准居中到屏幕视觉中心 (0, 0.02, 0)
+        vrm.scene.position.set(-wp.x, -wp.y + 0.02, -wp.z);
+        vrmHeadPos.set(0, 0.06, 0);
+      }
+
+      if (vrm.lookAt) {
+        vrm.lookAt.target = lookAtTargetObj;
+      }
+
+      vrmContainer.add(vrm.scene);
+      currentVrm = vrm;
+      state.vrmLoaded = true;
+      state.activeModel = 'vrm';
+      applyModelVisibility();
     }
 
     function applyModelVisibility() {
       const btn = document.getElementById('btn-switch-model');
-      if (state.activeModel === 'facecap' && state.facecapLoaded) {
-        facecapGroup.visible = true;
-        bionicGroup.visible = false;
+      if (state.activeModel === 'vrm' && state.vrmLoaded) {
+        vrmContainer.visible = true;
+        bionicPivot.visible = false;
         btn.textContent = '切仿生眼';
         setDot('dot-model', 'ok');
       } else {
-        facecapGroup.visible = false;
-        bionicGroup.visible = true;
-        btn.textContent = state.facecapLoaded ? '切扫描头' : '仿生眼';
-        setDot('dot-model', state.facecapLoaded ? 'ok' : 'warn');
+        vrmContainer.visible = false;
+        bionicPivot.visible = true;
+        btn.textContent = state.vrmLoaded ? '切VRM人' : '仿生眼';
+        setDot('dot-model', state.vrmLoaded ? 'ok' : 'warn');
       }
     }
 
     document.getElementById('btn-switch-model').addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!state.facecapLoaded) return;
-      state.activeModel = (state.activeModel === 'facecap') ? 'bionic' : 'facecap';
+      if (!state.vrmLoaded) return;
+      state.activeModel = (state.activeModel === 'vrm') ? 'bionic' : 'vrm';
       applyModelVisibility();
     });
 
-    async function loadFaceCapModel() {
-      const loadingBadge = document.getElementById('loading-badge');
+    // 支持随时导入本地任意 .vrm 虚拟人模型（如 VRoid Studio 导出）
+    const vrmInput = document.getElementById('vrm-file-input');
+    document.getElementById('btn-load-vrm').addEventListener('click', (e) => {
+      e.stopPropagation();
+      vrmInput.click();
+    });
+    vrmInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
       try {
-        const ktx2Loader = new KTX2Loader()
-          .setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/basis/')
-          .detectSupport(renderer);
-        const gltfLoader = new GLTFLoader()
-          .setKTX2Loader(ktx2Loader)
-          .setMeshoptDecoder(MeshoptDecoder);
-
-        const urls = [
-          'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/facecap.glb',
-          'https://threejs.org/examples/models/gltf/facecap.glb'
-        ];
-
-        for (const url of urls) {
-          try {
-            const gltf = await new Promise((resolve, reject) => {
-              gltfLoader.load(url, resolve, undefined, reject);
-            });
-            const model = gltf.scene;
-            const box = new THREE.Box3().setFromObject(model);
-            const size = box.getSize(new THREE.Vector3());
-            const center = box.getCenter(new THREE.Vector3());
-            const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-            const scale = 1.65 / maxDim;
-            model.scale.setScalar(scale);
-            model.position.set(-center.x * scale, -center.y * scale + 0.04, -center.z * scale);
-            model.updateMatrixWorld(true);
-
-            facecapGroup.add(model);
-            indexFacecapBlendShapes(model);
-
-            state.facecapLoaded = true;
-            state.activeModel = 'facecap';
-            applyModelVisibility();
-            loadingBadge.style.opacity = '0';
-            setTimeout(() => loadingBadge.remove(), 350);
-            return;
-          } catch (err) {
-            console.warn('facecap.glb 加载尝试失败:', url, err);
-          }
-        }
+        const gltf = await new Promise((res, rej) => gltfLoader.load(url, res, undefined, rej));
+        mountVrm(gltf);
       } catch (err) {
-        console.warn('KTX2/GLTF 初始化受限:', err);
+        alert('VRM 加载失败：' + err.message);
+      } finally {
+        URL.revokeObjectURL(url);
       }
+    });
 
-      loadingBadge.textContent = '离线模式：已启用精密仿生眼（可直接点击屏幕）';
-      setTimeout(() => { loadingBadge.style.opacity = '0'; }, 3000);
+    async function loadDefaultVrm() {
+      const badge = document.getElementById('loading-badge');
+      const urls = [
+        'https://pixiv.github.io/three-vrm/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm',
+        'https://cdn.jsdelivr.net/gh/pixiv/three-vrm@v2.1.2/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm'
+      ];
+      for (const url of urls) {
+        try {
+          const gltf = await new Promise((resolve, reject) => {
+            gltfLoader.load(url, resolve, undefined, reject);
+          });
+          mountVrm(gltf);
+          badge.style.opacity = '0';
+          setTimeout(() => badge.remove(), 350);
+          return;
+        } catch (err) {
+          console.warn('VRM 默认模型加载尝试失败:', url, err);
+        }
+      }
+      badge.textContent = '外网 VRM 超时：已启用精密仿生眼（可点右上角「换VRM」导入）';
+      setTimeout(() => { badge.style.opacity = '0'; }, 3500);
       applyModelVisibility();
     }
-    loadFaceCapModel();
+    loadDefaultVrm();
 
-    // ==================== 5. 屏幕点击/拖动：立即触发弹道扫视 + 滞后转头 ====================
+    // ==================== 5. 触控点击/拖动交互 ====================
     const reticle = document.getElementById('tap-reticle');
     let reticleTimer = null;
     let isDragging = false;
@@ -589,7 +600,7 @@
       });
     });
 
-    // ==================== 6. 摄像头 + MediaPipe CPU + 光流 + VAD ====================
+    // ==================== 6. 摄像头 + MediaPipe CPU + 带习惯化的光流 + VAD ====================
     const video = document.getElementById('cam-video');
     const pipCanvas = document.getElementById('pip-canvas');
     const pipCtx = pipCanvas.getContext('2d');
@@ -667,7 +678,7 @@
     });
 
     let lastVideoTime = -1;
-    function updatePerception(nowSec) {
+    function updatePerception(nowSec, dtPercep) {
       try {
         if (state.micReady && audioAnalyser && audioBuf) {
           audioAnalyser.getByteTimeDomainData(audioBuf);
@@ -732,6 +743,7 @@
           }
         }
 
+        // 边缘挥手检测 + 动态习惯化 M_t(3)（连续晃手超过 1.5s 自动失去兴趣切回人脸）
         motCtx.save();
         motCtx.scale(-1, 1);
         motCtx.drawImage(video, -motW, 0, motW, motH);
@@ -753,19 +765,28 @@
               if (d > 28) { sumX += x * d; sumY += y * d; weight += d; }
             }
           }
+          const handA = state.anchors[3];
           if (weight > 1800) {
             const mx = clamp((sumX / weight) / motW, 0, 1);
             const my = clamp((sumY / weight) / motH, 0, 1);
-            state.anchors[3].yaw = (mx - 0.5) * 2.0 * 32;
-            state.anchors[3].pitch = (0.5 - my) * 2.0 * 22;
-            state.anchors[3].surprise = 1.35;
-            state.anchors[3].active = true;
-            pipCtx.strokeStyle = '#f87171';
+            handA.yaw = (mx - 0.5) * 2.0 * 32;
+            handA.pitch = (0.5 - my) * 2.0 * 22;
+            handA.surprise = 1.35;
+            handA.active = true;
+
+            // 连续晃动累积习惯化 M_t -> 0.96（大约 1.8 秒后判定为重复背景噪音）
+            state.handMotionStreak += dtPercep;
+            handA.familiarity = clamp(1.0 - Math.exp(-state.handMotionStreak / 1.15), 0, 0.96);
+
+            pipCtx.strokeStyle = handA.familiarity > 0.65 ? '#94a3b8' : '#f87171';
             pipCtx.lineWidth = 2;
             pipCtx.beginPath(); pipCtx.arc(mx * pipCanvas.width, my * pipCanvas.height, 9, 0, Math.PI * 2); pipCtx.stroke();
           } else {
-            state.anchors[3].surprise = Math.max(0, state.anchors[3].surprise - 0.16);
-            if (state.anchors[3].surprise < 0.05) state.anchors[3].active = false;
+            handA.surprise = Math.max(0, handA.surprise - 0.18);
+            if (handA.surprise < 0.05) handA.active = false;
+            // 停止晃动后缓慢遗忘（约 3 秒恢复新鲜感）
+            state.handMotionStreak = Math.max(0, state.handMotionStreak - dtPercep * 0.45);
+            handA.familiarity = clamp(handA.familiarity - dtPercep * 0.28, 0, 0.96);
           }
         }
         prevGray = gray;
@@ -812,12 +833,14 @@
         const distEcc = safeNum(Math.hypot(a.yaw - hYawStar, a.pitch - hPitchStar), 0);
         const headDelta = safeNum(Math.hypot(hYawStar - state.headTargetYaw, hPitchStar - state.headTargetPitch), 0);
 
-        const infoGain = (p === 5) ? 0.0 : (0.2 + a.surprise) * 0.20;
+        // 1. 接入真实习惯化项 I(p) = (0.2 + S_t) * (1 - M_t)
+        const infoGain = (p === 5) ? 0.0 : (0.2 + a.surprise) * (1.0 - a.familiarity);
 
+        // 2. 社交与目标收益（挥手干扰价值同样受 (1 - M_t) 习惯化衰减）
         let vBase = 0.05;
         if (p === 0 || p === 1) vBase = (state.isSpeaking ? 1.35 : 1.05) + (state.touchLockTimer > 0 ? 1.8 : 0);
         else if (p === 2) vBase = state.isSpeaking ? 0.80 : 0.55;
-        else if (p === 3) vBase = 2.20;
+        else if (p === 3) vBase = 2.20 * (1.0 - a.familiarity);
         else if (p === 5) vBase = 0.0;
 
         const socFactor = 0.70 + 0.30 * Math.cos(distEcc * Math.PI / 180);
@@ -893,7 +916,7 @@
       }
     }
 
-    // ==================== 8. 60fps 物理层 + 原装 ARKit 驱动 ====================
+    // ==================== 8. 60fps 物理层 + VRM 原生 LookAt/骨骼/表情驱动 ====================
     let lastTime = performance.now();
     let acc30 = 0, accPercep = 0, accUi = 0;
     const telemetryEl = document.getElementById('telemetry');
@@ -906,7 +929,7 @@
 
       accPercep += dt;
       if (accPercep >= 0.072) {
-        updatePerception(nowSec);
+        updatePerception(nowSec, accPercep);
         accPercep = 0;
       }
 
@@ -941,11 +964,7 @@
       state.headPitch = clamp(state.headPitch + (state.headTargetPitch - state.headPitch) * hSmooth, -22, 22);
       state.headRoll = clamp(state.headRoll + (state.headTargetRoll - state.headRoll) * hSmooth, -18, 18);
 
-      headPivot.rotation.y = THREE.MathUtils.degToRad(state.headYaw);
-      headPivot.rotation.x = THREE.MathUtils.degToRad(-state.headPitch);
-      headPivot.rotation.z = THREE.MathUtils.degToRad(state.headRoll);
-
-      // 5. VOR 反向锁定
+      // 5. VOR 反向锁定相对角
       const relYaw = clamp(state.eyeWorldYaw - state.headYaw + state.microX, -35, 35);
       const relPitch = clamp(state.eyeWorldPitch - state.headPitch + state.microY, -26, 26);
       state.lastRelYaw = relYaw;
@@ -965,43 +984,50 @@
       const targetPupil = 1.0 + state.cogLoad * 0.30 + state.anchors[3].surprise * 0.15;
       state.pupilScale += (targetPupil - state.pupilScale) * Math.min(1, dt * 5);
 
-      const yawL = relYaw - convDeg;
-      const yawR = relYaw + convDeg;
+      // 7A. 驱动 VRM 3D 虚拟人（原生骨骼 + 原生 LookAt 眼球 + 原生眨眼表情）
+      if (vrmContainer.visible && currentVrm) {
+        const neck = currentVrm.humanoid?.getNormalizedBoneNode('neck');
+        const head = currentVrm.humanoid?.getNormalizedBoneNode('head');
+        const yRad = THREE.MathUtils.degToRad(state.headYaw);
+        const pRad = THREE.MathUtils.degToRad(-state.headPitch);
+        const rRad = THREE.MathUtils.degToRad(state.headRoll);
 
-      // 7A. 驱动 facecap.glb 原装眼睛与 52 路 ARKit 表情基
-      if (facecapGroup.visible) {
-        setBS('eyeLookOut_L', yawL > 0 ? yawL / 18 : 0);
-        setBS('eyeLookIn_L',  yawL < 0 ? -yawL / 18 : 0);
-        setBS('eyeLookIn_R',  yawR > 0 ? yawR / 18 : 0);
-        setBS('eyeLookOut_R', yawR < 0 ? -yawR / 18 : 0);
+        if (neck && head) {
+          neck.rotation.set(pRad * 0.4, yRad * 0.4, rRad * 0.4);
+          head.rotation.set(pRad * 0.6, yRad * 0.6, rRad * 0.6);
+        } else if (head) {
+          head.rotation.set(pRad, yRad, rRad);
+        }
 
-        const lookUp = relPitch > 0 ? relPitch / 15 : 0;
-        const lookDown = relPitch < 0 ? -relPitch / 15 : 0;
-        setBS('eyeLookUp_L', lookUp); setBS('eyeLookUp_R', lookUp);
-        setBS('eyeLookDown_L', lookDown); setBS('eyeLookDown_R', lookDown);
+        // 把世界坐标系视线目标投射给 VRM 原生 LookAt（自动完成双目旋转与 VOR 补偿）
+        const wy = THREE.MathUtils.degToRad(state.eyeWorldYaw + state.microX);
+        const wp = THREE.MathUtils.degToRad(state.eyeWorldPitch + state.microY);
+        const d = Math.min(state.curZ, 5.0);
+        lookAtTargetObj.position.set(
+          vrmHeadPos.x + d * Math.sin(wy) * Math.cos(wp),
+          vrmHeadPos.y + d * Math.sin(wp),
+          vrmHeadPos.z + d * Math.cos(wy) * Math.cos(wp)
+        );
 
-        const blinkVal = clamp(state.blinkPhase + currentMood.droop * (1 - state.blinkPhase), 0, 1);
-        setBS('eyeBlink_L', blinkVal); setBS('eyeBlink_R', blinkVal);
+        const em = currentVrm.expressionManager;
+        if (em) {
+          const blinkVal = clamp(state.blinkPhase + currentMood.droop * (1 - state.blinkPhase), 0, 1);
+          em.setValue('blink', blinkVal);
+          em.setValue('surprised', clamp(state.anchors[3].surprise * (1 - state.anchors[3].familiarity) * 0.4, 0, 0.5));
+          em.setValue('relaxed', clamp(currentMood.droop * 0.8, 0, 0.5));
+        }
 
-        const surprise = state.anchors[3].surprise;
-        const wideVal = clamp(currentMood.wide + surprise * 0.28, 0, 1) * (1 - blinkVal);
-        setBS('eyeWide_L', wideVal); setBS('eyeWide_R', wideVal);
-
-        const squintVal = clamp((state.curZ < 0.45 ? 0.25 : 0) + state.uSem * 0.22, 0, 0.5);
-        setBS('eyeSquint_L', squintVal); setBS('eyeSquint_R', squintVal);
-
-        setBS('browInnerUp', clamp(state.uSem * 0.55 + Math.max(0, state.cogLoad - 0.35) * 0.45, 0, 0.85));
-        const outerUp = clamp(surprise * 0.40 + (currentMood === MOODS.curious ? 0.22 : 0), 0, 0.7);
-        setBS('browOuterUp_L', outerUp); setBS('browOuterUp_R', outerUp);
-
-        const bDown = clamp(currentMood.browDown + Math.max(0, state.cogLoad - 0.65) * 0.35, 0, 0.6);
-        setBS('browDown_L', bDown); setBS('browDown_R', bDown);
-
-        setBS('jawOpen', 0.02 + Math.sin(nowSec * 1.4) * 0.01 + (state.isSpeaking ? 0.03 : 0));
+        currentVrm.update(dt);
       }
 
-      // 7B. 驱动备用精密仿生眼
-      if (bionicGroup.visible) {
+      // 7B. 驱动精密仿生眼（兜底/切换模式）
+      if (bionicPivot.visible) {
+        bionicPivot.rotation.y = THREE.MathUtils.degToRad(state.headYaw);
+        bionicPivot.rotation.x = THREE.MathUtils.degToRad(-state.headPitch);
+        bionicPivot.rotation.z = THREE.MathUtils.degToRad(state.headRoll);
+
+        const yawL = relYaw - convDeg;
+        const yawR = relYaw + convDeg;
         bionicEyes.L.eyeball.rotation.y = THREE.MathUtils.degToRad(yawL);
         bionicEyes.L.eyeball.rotation.x = THREE.MathUtils.degToRad(-relPitch);
         bionicEyes.L.pupil.scale.setScalar(state.pupilScale);
@@ -1024,11 +1050,10 @@
       accUi += dt;
       if (accUi >= 0.2) {
         accUi = 0;
-        const mins = Math.max(0.1, (nowSec - state.startTime) / 60);
-        const bpm = (state.blinkCount / mins).toFixed(1);
         const aName = state.anchors[state.pPrev].name;
+        const habPct = Math.round(state.anchors[3].familiarity * 100);
         telemetryEl.innerHTML =
-          `目标: ${aName} | 眨眼: ${bpm}/分 | 歪头: ${state.headRoll.toFixed(1)}°<br/>` +
+          `目标: ${aName} | 歪头: ${state.headRoll.toFixed(1)}° | 晃手习惯化: ${habPct}%<br/>` +
           `眼: (${state.lastRelYaw.toFixed(0)}°,${state.lastRelPitch.toFixed(0)}°) | 头: (${state.headYaw.toFixed(0)}°,${state.headPitch.toFixed(0)}°)`;
       }
     }

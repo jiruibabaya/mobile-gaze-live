@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>灵动眼 V5.3 · 3D 扫描人头 + 精密仿生眼 (V1.2.1 四维引擎)</title>
+  <title>灵动眼 V5.4 · 原装 3D 扫描人头 (52路 ARKit + V1.2.1 引擎)</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
     html, body {
@@ -82,7 +82,7 @@
       pointer-events: none; transition: opacity 0.3s; white-space: nowrap;
     }
 
-    /* 启动摄像头按钮（放在底部按钮上方，绝不挡脸和点击区域） */
+    /* 启动摄像头按钮 */
     #start-overlay {
       position: fixed; bottom: 132px; left: 50%; transform: translateX(-50%);
       z-index: 30; text-align: center; pointer-events: none;
@@ -208,12 +208,11 @@
 
     // ==================== 2. 状态总线 (State Bus) ====================
     const state = {
-      activeModel: 'bionic', // 先秒显精密仿生眼，facecap 加载完自动切过去
+      activeModel: 'bionic',
       facecapLoaded: false,
       camReady: false,
       faceReady: false,
       micReady: false,
-      // 6 个空间锚点
       anchors: [
         { name: '目标左眼', yaw: -3.2, pitch: 1.2, z: 0.70, comp: 1.0, surprise: 0.0, active: true },
         { name: '目标右眼', yaw:  3.2, pitch: 1.2, z: 0.70, comp: 1.0, surprise: 0.0, active: true },
@@ -224,18 +223,15 @@
       ],
       faceBox: null,
       userDist: 0.70,
-      // 音频流
       micRms: 0.0,
       isSpeaking: false,
       pausePulse: 0.0,
       stressPulse: 0.0,
       lastSpeakTime: -10,
-      // 手动交互
       holdingThink: false,
       holdingConfuse: false,
       tiltDir: 1,
-      touchLockTimer: 0.0, // 点击/拖动时短时锁定目标，确保肉眼立即看到弹道扫视 + 滞后转头
-      // V1.2.1 决策状态
+      touchLockTimer: 0.0,
       pPrev: 0,
       fixDur: 0.0,
       tau: 1.2,
@@ -245,10 +241,8 @@
       uSem: 0.0,
       blinkCount: 0,
       startTime: performance.now() / 1000,
-      // 目标状态
       targetYaw: 0, targetPitch: 0, targetZ: 0.70,
       headTargetYaw: 0, headTargetPitch: 0, headTargetRoll: 0,
-      // 60fps 物理插值状态
       eyeWorldYaw: 0, eyeWorldPitch: 0,
       eyeStartYaw: 0, eyeStartPitch: 0,
       saccadeT: 1.0, saccadeDur: 0.08,
@@ -296,7 +290,6 @@
     rimLight.position.set(0.0, 2.0, -2.8);
     scene.add(rimLight);
 
-    // 头部旋转枢轴
     const headPivot = new THREE.Group();
     headPivot.position.set(0, -0.35, 0);
     scene.add(headPivot);
@@ -305,7 +298,7 @@
     headMount.position.set(0, 0.35, 0);
     headPivot.add(headMount);
 
-    // ==================== 4A. 精密金属仿生眼载体（秒开零等待 + 高对比度虹膜） ====================
+    // ==================== 4A. 备用精密金属仿生眼 ====================
     function createIrisTexture() {
       const c = document.createElement('canvas');
       c.width = 256; c.height = 256;
@@ -313,21 +306,11 @@
       const cx = 128, cy = 128;
       const g = ctx.createRadialGradient(cx, cy, 20, cx, cy, 124);
       g.addColorStop(0.0, '#070b12');
-      g.addColorStop(0.30, '#1d4ed8');
-      g.addColorStop(0.68, '#38bdf8');
-      g.addColorStop(0.88, '#1e3a5f');
+      g.addColorStop(0.35, '#1e3a5f');
+      g.addColorStop(0.75, '#475569');
       g.addColorStop(1.0, '#090e17');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 96; i++) {
-        const a = (i / 96) * Math.PI * 2;
-        ctx.strokeStyle = i % 2 ? 'rgba(224,242,254,0.22)' : 'rgba(15,23,42,0.25)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * 28, cy + Math.sin(a) * 28);
-        ctx.lineTo(cx + Math.cos(a) * 118, cy + Math.sin(a) * 118);
-        ctx.stroke();
-      }
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
       return tex;
@@ -340,7 +323,6 @@
     const shellMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.32, metalness: 0.55 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.75 });
 
-    // 流线型赛博面罩头壳
     const visorHead = new THREE.Mesh(new THREE.SphereGeometry(0.76, 40, 40), shellMat);
     visorHead.scale.set(0.92, 1.04, 0.90);
     bionicGroup.add(visorHead);
@@ -410,13 +392,12 @@
     }
     const bionicEyes = { R: createBionicEye(-0.29), L: createBionicEye(0.29) };
 
-    // ==================== 4B. 加载 facecap.glb + 绑定真实可旋转高对比度双瞳 ====================
+    // ==================== 4B. 加载 facecap.glb（100% 保留原装眼睛与材质） ====================
     const facecapGroup = new THREE.Group();
     facecapGroup.visible = false;
     headMount.add(facecapGroup);
 
     const morphMeshes = [];
-    let facecapEyeRigs = { L: null, R: null }; // 挂载在 facecap 眼眶内的独立可转眼球（彻底解决素模灰眼看不清/不动问题）
 
     function setBS(canonicalName, value) {
       const v = clamp(value, 0, 1);
@@ -435,75 +416,17 @@
       }
     }
 
-    // 给 facecap 的眼部子网格包裹旋转枢轴，或直接挂上高对比度瞳孔纹理
-    function setupFacecapEyes(model) {
-      const eyeCandidates = [];
+    function indexFacecapBlendShapes(model) {
+      morphMeshes.length = 0;
       model.traverse((obj) => {
-        if (!obj.isMesh) return;
-        if (obj.morphTargetDictionary && obj.morphTargetInfluences) {
+        if (obj.isMesh && obj.morphTargetDictionary && obj.morphTargetInfluences) {
           morphMeshes.push(obj);
           if (obj.material) {
-            obj.material.roughness = 0.42;
+            obj.material.roughness = Math.min(obj.material.roughness ?? 0.5, 0.42);
             obj.material.metalness = 0.04;
-          }
-        } else {
-          // 检测是否为独立眼球网格（尺寸小且位于上半脸前部）
-          const b = new THREE.Box3().setFromObject(obj);
-          const sz = b.getSize(new THREE.Vector3());
-          const ct = b.getCenter(new THREE.Vector3());
-          if (sz.x > 0.03 && sz.x < 0.35 && ct.y > -0.1 && ct.z > 0.1 && Math.abs(ct.x) > 0.06) {
-            eyeCandidates.push({ mesh: obj, center: ct, size: sz });
           }
         }
       });
-
-      // 如果 GLB 自带独立眼球网格（facecap.glb 确实有左右眼球网格），为它们创建中心旋转枢轴并赋予清晰虹膜
-      if (eyeCandidates.length >= 2) {
-        eyeCandidates.sort((a, b) => a.center.x - b.center.x);
-        const rightCand = eyeCandidates[0]; // 屏幕左侧 (-X) = 角色右眼
-        const leftCand = eyeCandidates[eyeCandidates.length - 1]; // 屏幕右侧 (+X) = 角色左眼
-
-        const attachOverlayEye = (cand) => {
-          const r = Math.max(cand.size.x, cand.size.y) * 0.49;
-          // 隐藏原本无纹理的灰球，在精确同心位置放置高质感可旋转眼球
-          cand.mesh.visible = false;
-          const pivot = new THREE.Group();
-          pivot.position.copy(cand.center);
-          facecapGroup.add(pivot);
-
-          const sclera = new THREE.Mesh(
-            new THREE.SphereGeometry(r, 28, 28),
-            new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.1, clearcoat: 1.0 })
-          );
-          pivot.add(sclera);
-
-          const iris = new THREE.Mesh(
-            new THREE.CircleGeometry(r * 0.50, 28),
-            new THREE.MeshStandardMaterial({ map: irisTex, roughness: 0.22 })
-          );
-          iris.position.z = r * 0.995;
-          pivot.add(iris);
-
-          const pupil = new THREE.Mesh(
-            new THREE.CircleGeometry(r * 0.23, 24),
-            new THREE.MeshBasicMaterial({ color: 0x05070a })
-          );
-          pupil.position.z = r * 1.005;
-          pivot.add(pupil);
-
-          const catch1 = new THREE.Mesh(
-            new THREE.CircleGeometry(r * 0.09, 14),
-            new THREE.MeshBasicMaterial({ color: 0xffffff })
-          );
-          catch1.position.set(r * 0.16, r * 0.17, r * 1.015);
-          pivot.add(catch1);
-
-          return { pivot, pupil };
-        };
-
-        facecapEyeRigs.R = attachOverlayEye(rightCand);
-        facecapEyeRigs.L = attachOverlayEye(leftCand);
-      }
     }
 
     function applyModelVisibility() {
@@ -559,7 +482,7 @@
             model.updateMatrixWorld(true);
 
             facecapGroup.add(model);
-            setupFacecapEyes(model);
+            indexFacecapBlendShapes(model);
 
             state.facecapLoaded = true;
             state.activeModel = 'facecap';
@@ -572,10 +495,10 @@
           }
         }
       } catch (err) {
-        console.warn('KTX2/GLTF 初始化受限（可能是本地 file:// 协议）:', err);
+        console.warn('KTX2/GLTF 初始化受限:', err);
       }
 
-      loadingBadge.textContent = '本地/离线模式：已启用精密仿生眼（可直接点击屏幕）';
+      loadingBadge.textContent = '离线模式：已启用精密仿生眼（可直接点击屏幕）';
       setTimeout(() => { loadingBadge.style.opacity = '0'; }, 3000);
       applyModelVisibility();
     }
@@ -593,19 +516,16 @@
       const yaw = nx * 34;
       const pitch = ny * 24;
 
-      // 显示点击光圈
       reticle.style.left = clientX + 'px';
       reticle.style.top = clientY + 'px';
       reticle.classList.add('show');
       clearTimeout(reticleTimer);
       reticleTimer = setTimeout(() => reticle.classList.remove('show'), 900);
 
-      // 更新锚点位置
       state.anchors[0].yaw = yaw - 2.5; state.anchors[0].pitch = pitch + 0.8; state.anchors[0].z = 0.65;
       state.anchors[1].yaw = yaw + 2.5; state.anchors[1].pitch = pitch + 0.8; state.anchors[1].z = 0.65;
       state.anchors[2].yaw = yaw;       state.anchors[2].pitch = pitch - 3.5; state.anchors[2].z = 0.65;
 
-      // 立即把视线弹道切向点击位置（绝不延迟）
       state.touchLockTimer = 1.6;
       if (isNewTap) {
         const amp = Math.hypot(yaw - state.eyeWorldYaw, pitch - state.eyeWorldPitch);
@@ -613,7 +533,6 @@
         state.eyeStartPitch = state.eyeWorldPitch;
         state.saccadeDur = clamp(0.045 + amp * 0.0018, 0.055, 0.11);
         state.saccadeT = 0.0;
-        // 大角度点击同步触发防晕耦合眨眼
         if (amp > 22 && state.tau > 0.45 && !state.blinkActive) {
           state.blinkActive = true; state.blinkPhase = 0; state.blinkDir = 1;
           state.tau = 0; state.blinkCount++;
@@ -743,7 +662,7 @@
         setTimeout(() => initMediaPipeCPU(), 300);
       } catch (err) {
         setDot('dot-cam', 'err');
-        alert('开启摄像头需要 HTTPS 网址（本地 file:// 无法开摄像头，但可直接点屏幕玩）。\n详情: ' + err.message);
+        alert('开启摄像头需要 HTTPS 网址。\n详情: ' + err.message);
       }
     });
 
@@ -974,7 +893,7 @@
       }
     }
 
-    // ==================== 8. 60fps 物理层 + 同步驱动双载体 ====================
+    // ==================== 8. 60fps 物理层 + 原装 ARKit 驱动 ====================
     let lastTime = performance.now();
     let acc30 = 0, accPercep = 0, accUi = 0;
     const telemetryEl = document.getElementById('telemetry');
@@ -1043,34 +962,21 @@
         }
       }
 
-      // 瞳孔缩放
       const targetPupil = 1.0 + state.cogLoad * 0.30 + state.anchors[3].surprise * 0.15;
       state.pupilScale += (targetPupil - state.pupilScale) * Math.min(1, dt * 5);
 
       const yawL = relYaw - convDeg;
       const yawR = relYaw + convDeg;
 
-      // 7A. 驱动 facecap.glb（52 路 ARKit 眼睑/眉部 + 独立高对比度眼球旋转）
+      // 7A. 驱动 facecap.glb 原装眼睛与 52 路 ARKit 表情基
       if (facecapGroup.visible) {
-        // 旋转真实眼球枢轴
-        if (facecapEyeRigs.L && facecapEyeRigs.R) {
-          facecapEyeRigs.L.pivot.rotation.y = THREE.MathUtils.degToRad(yawL);
-          facecapEyeRigs.L.pivot.rotation.x = THREE.MathUtils.degToRad(-relPitch);
-          facecapEyeRigs.L.pupil.scale.setScalar(state.pupilScale);
+        setBS('eyeLookOut_L', yawL > 0 ? yawL / 18 : 0);
+        setBS('eyeLookIn_L',  yawL < 0 ? -yawL / 18 : 0);
+        setBS('eyeLookIn_R',  yawR > 0 ? yawR / 18 : 0);
+        setBS('eyeLookOut_R', yawR < 0 ? -yawR / 18 : 0);
 
-          facecapEyeRigs.R.pivot.rotation.y = THREE.MathUtils.degToRad(yawR);
-          facecapEyeRigs.R.pivot.rotation.x = THREE.MathUtils.degToRad(-relPitch);
-          facecapEyeRigs.R.pupil.scale.setScalar(state.pupilScale);
-        }
-
-        // 眼睑与眼眶随动 ARKit BlendShapes
-        setBS('eyeLookOut_L', yawL > 0 ? yawL / 22 : 0);
-        setBS('eyeLookIn_L',  yawL < 0 ? -yawL / 22 : 0);
-        setBS('eyeLookIn_R',  yawR > 0 ? yawR / 22 : 0);
-        setBS('eyeLookOut_R', yawR < 0 ? -yawR / 22 : 0);
-
-        const lookUp = relPitch > 0 ? relPitch / 18 : 0;
-        const lookDown = relPitch < 0 ? -relPitch / 18 : 0;
+        const lookUp = relPitch > 0 ? relPitch / 15 : 0;
+        const lookDown = relPitch < 0 ? -relPitch / 15 : 0;
         setBS('eyeLookUp_L', lookUp); setBS('eyeLookUp_R', lookUp);
         setBS('eyeLookDown_L', lookDown); setBS('eyeLookDown_R', lookDown);
 
@@ -1094,7 +1000,7 @@
         setBS('jawOpen', 0.02 + Math.sin(nowSec * 1.4) * 0.01 + (state.isSpeaking ? 0.03 : 0));
       }
 
-      // 7B. 驱动精密仿生眼载体
+      // 7B. 驱动备用精密仿生眼
       if (bionicGroup.visible) {
         bionicEyes.L.eyeball.rotation.y = THREE.MathUtils.degToRad(yawL);
         bionicEyes.L.eyeball.rotation.x = THREE.MathUtils.degToRad(-relPitch);

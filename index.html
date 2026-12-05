@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<title>仿生头眼 · 实时交互</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: rgba(18, 22, 28, 0.82);
+    --accent: #5eead4;
+    --accent2: #f59e0b;
+    --danger: #ef4444;
+    --text: #e8eef5;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", sans-serif;
+    touch-action: none;
+  }
+  #app { position: relative; width: 100%; height: 100%; }
+  #canvas3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  #overlay {
+    position: absolute; inset: 0; pointer-events: none;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: max(12px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom));
+    z-index: 10;
+  }
+  #overlay > * { pointer-events: auto; }
+
+  #topBar {
+    display: flex; flex-direction: column; gap: 10px; align-items: stretch;
+  }
+  #startBtn {
+    appearance: none; border: none; border-radius: 14px;
+    background: linear-gradient(135deg, #14b8a6, #0ea5e9);
+    color: #041016; font-weight: 800; font-size: 17px;
+    padding: 16px 18px; box-shadow: 0 10px 30px rgba(14,165,233,.35);
+    letter-spacing: 0.02em;
+  }
+  #startBtn:active { transform: scale(0.98); }
+  #startBtn.running {
+    background: linear-gradient(135deg, #334155, #1e293b);
+    color: var(--muted); box-shadow: none;
+  }
+  #status {
+    font-size: 12px; color: var(--muted);
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,.06);
+    border-radius: 10px; padding: 8px 10px; line-height: 1.45;
+  }
+
+  #pipWrap {
+    position: absolute; left: 14px; top: 110px;
+    width: 96px; height: 72px; border-radius: 10px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,.18);
+    box-shadow: 0 8px 24px rgba(0,0,0,.45);
+    background: #111; opacity: 0.72; z-index: 12;
+  }
+  #pipWrap video, #pipWrap canvas {
+    width: 100%; height: 100%; object-fit: cover;
+    transform: scaleX(-1);
+  }
+  #motionCanvas { display: none; }
+
+  #controls {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+  .ctl {
+    user-select: none; -webkit-user-select: none;
+    border: 1px solid rgba(255,255,255,.1);
+    border-radius: 16px; min-height: 64px;
+    background: var(--panel); backdrop-filter: blur(12px);
+    color: var(--text); font-size: 14px; font-weight: 700;
+    padding: 12px 10px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 4px;
+    touch-action: none;
+  }
+  .ctl small { font-weight: 500; color: var(--muted); font-size: 11px; }
+  #thinkBtn.active {
+    background: linear-gradient(135deg, rgba(245,158,11,.35), rgba(234,88,12,.28));
+    border-color: rgba(245,158,11,.55); color: #fde68a;
+  }
+  #emotionBtn .emo { color: var(--accent); font-size: 13px; font-weight: 800; }
+
+  #hud {
+    position: absolute; right: 12px; top: 110px; z-index: 12;
+    font-size: 11px; line-height: 1.4; color: var(--muted);
+    background: var(--panel); border-radius: 10px; padding: 8px 10px;
+    border: 1px solid rgba(255,255,255,.06); max-width: 42vw;
+    pointer-events: none; white-space: pre-line;
+  }
+
+  #errorBox {
+    display: none; margin-top: 8px; color: #fecaca; background: rgba(127,29,29,.55);
+    border: 1px solid rgba(248,113,113,.4); border-radius: 10px; padding: 10px; font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="canvas3d"></canvas>
+  <div id="pipWrap">
+    <video id="cam" playsinline muted autoplay></video>
+  </div>
+  <canvas id="motionCanvas" width="64" height="48"></canvas>
+  <div id="hud">等待启动…</div>
+  <div id="overlay">
+    <div id="topBar">
+      <button id="startBtn" type="button">启动摄像头与麦克风</button>
+      <div id="status">点击上方按钮授权前置摄像头与麦克风。需 HTTPS。iOS 请使用 Safari。</div>
+      <div id="errorBox"></div>
+    </div>
+    <div id="controls">
+      <button id="thinkBtn" class="ctl" type="button">
+        按住思考（拉满 L_t）
+        <small>松开恢复默认</small>
+      </button>
+      <button id="emotionBtn" class="ctl" type="button">
+        情绪切换
+        <span class="emo" id="emoLabel">正常</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from "three";
+import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
+
+// ---------------------------------------------------------------------------
+// DOM
+// ---------------------------------------------------------------------------
+const startBtn = document.getElementById("startBtn");
+const statusEl = document.getElementById("status");
+const errorBox = document.getElementById("errorBox");
+const cam = document.getElementById("cam");
+const thinkBtn = document.getElementById("thinkBtn");
+const emotionBtn = document.getElementById("emotionBtn");
+const emoLabel = document.getElementById("emoLabel");
+const hud = document.getElementById("hud");
+const motionCanvas = document.getElementById("motionCanvas");
+const motionCtx = motionCanvas.getContext("2d", { willReadFrequently: true });
+const canvas3d = document.getElementById("canvas3d");
+
+function showError(msg) {
+  errorBox.style.display = "block";
+  errorBox.textContent = msg;
+}
+
+// ---------------------------------------------------------------------------
+// Emotion
+// ---------------------------------------------------------------------------
+const EMOTIONS = ["正常", "生气", "危险", "疲惫"];
+let emotionIdx = 0;
+emotionBtn.addEventListener("click", () => {
+  emotionIdx = (emotionIdx + 1) % EMOTIONS.length;
+  emoLabel.textContent = EMOTIONS[emotionIdx];
+});
+
+// ---------------------------------------------------------------------------
+// Think hold (pointer events)
+// ---------------------------------------------------------------------------
+let thinkHeld = false;
+function setThink(v) {
+  thinkHeld = v;
+  thinkBtn.classList.toggle("active", v);
+}
+["pointerdown"].forEach(ev => thinkBtn.addEventListener(ev, e => {
+  e.preventDefault(); thinkBtn.setPointerCapture?.(e.pointerId); setThink(true);
+}));
+["pointerup", "pointercancel", "pointerleave", "lostpointercapture"].forEach(ev =>
+  thinkBtn.addEventListener(ev, e => { e.preventDefault(); setThink(false); })
+);
+
+// ---------------------------------------------------------------------------
+// V1.1 Utility Decision Engine (30Hz)
+// ---------------------------------------------------------------------------
+const DT = 1 / 30;
+const T_SOFTMAX = 0.25;
+const W1 = 1.5, W2 = 1.0, W3 = 1.0;
+const COUPLING = 1.0;
+
+// Default anchor angles (deg) when face unavailable — familiar face layout
+const ANCHOR_COMPLEXITY = [1.0, 1.0, 0.8, 0.7, 0.3, 0.0];
+const ANCHOR_DEFAULT_YAW = [-2, 2, 0, 28, -35, -25];
+const ANCHOR_DEFAULT_PITCH = [0, 0, -4, -10, 5, 20];
+
+const state = {
+  p_prev: 0,
+  fix_dur: 0,
+  tau: 0,
+  M: new Float64Array(6).fill(0.85),
+  L_t: 0.15,
+  S: new Float64Array(6),
+  speaking: false,
+  pauseWindow: false, // 0.3s after speech stop
+  lastSpeechEnd: -1e9,
+  eventActive: false,
+  // dynamic gaze targets in head-relative yaw/pitch deg
+  yaw: ANCHOR_DEFAULT_YAW.slice(),
+  pitch: ANCHOR_DEFAULT_PITCH.slice(),
+  // 3D world targets for vergence (meters, robot at origin looking +Z toward user)
+  target3D: [
+    new THREE.Vector3(-0.032, 0.02, 0.55),
+    new THREE.Vector3(0.032, 0.02, 0.55),
+    new THREE.Vector3(0.0, -0.04, 0.55),
+    new THREE.Vector3(0.25, 0.05, 0.45),
+    new THREE.Vector3(-0.8, 0.15, 1.8),
+    new THREE.Vector3(-0.4, 0.35, 80.0),
+  ],
+  userZ: 0.55,
+  faceSeen: false,
+  p_t: 0,
+  b_t: 0,
+  motionPeak: 0,
+  rms: 0,
+};
+
+function distDeg(p1, p2) {
+  const dy = state.yaw[p1] - state.yaw[p2];
+  const dp = state.pitch[p1] - state.pitch[p2];
+  return Math.hypot(dy, dp);
+}
+
+function spatialV(p) {
+  if (p === 0 || p === 1) {
+    let v = 1.0;
+    if (state.speaking) v += 0.55;
+    return v;
+  }
+  if (p === 2) return 0.6;
+  if (p === 3) return state.eventActive ? 1.5 : 0.1;
+  if (p === 4) return 0.05;
+  return 0.0;
+}
+
+function computeUtility() {
+  const actions = [];
+  for (let p = 0; p < 6; p++) {
+    for (let b of [0, 1]) {
+      let I = 0;
+      if (p !== 5) I = (0.2 + state.S[p]) * (1.0 - state.M[p]);
+      let V = spatialV(p);
+      if (state.pauseWindow && b === 1) V += 1.2;
+      const Phi = state.L_t * ANCHOR_COMPLEXITY[p] * 1.8;
+      let Psi = 0.03 * distDeg(p, state.p_prev);
+      if (p === state.p_prev) {
+        Psi += -0.90 * Math.exp(-state.fix_dur / 0.35) + 0.15 * state.fix_dur;
+      }
+      if (b === 0) {
+        Psi += Math.min(20.0, 0.18 * Math.pow(state.tau / 3.0, 2.2));
+      } else {
+        if (state.tau < 0.4) Psi += 100.0;
+        else {
+          let blinkCost = 1.8;
+          if (distDeg(p, state.p_prev) > 20.0) blinkCost -= 1.5 * COUPLING;
+          Psi += blinkCost;
+        }
+      }
+      const U = W1 * I + W2 * V - W3 * Phi - Psi;
+      actions.push({ p, b, U });
+    }
+  }
+  let maxU = -1e300;
+  for (const a of actions) if (a.U > maxU) maxU = a.U;
+  let sum = 0;
+  const probs = actions.map(a => {
+    const e = Math.exp((a.U - maxU) / T_SOFTMAX);
+    sum += e;
+    return e;
+  });
+  let r = Math.random() * sum;
+  let choice = 0;
+  for (let i = 0; i < probs.length; i++) {
+    r -= probs[i];
+    if (r <= 0) { choice = i; break; }
+  }
+  return actions[choice];
+}
+
+function decisionStep(now) {
+  // L_t
+  state.L_t = thinkHeld ? 0.90 : 0.15;
+  // pause window after speech
+  state.pauseWindow = (now - state.lastSpeechEnd) >= 0 && (now - state.lastSpeechEnd) < 0.3 && !state.speaking;
+  // S
+  state.S.fill(0);
+  if (state.eventActive) state.S[3] = 1.0;
+
+  const act = computeUtility();
+  state.p_t = act.p;
+  state.b_t = act.b;
+
+  if (act.p === state.p_prev) state.fix_dur += DT;
+  else state.fix_dur = DT;
+  if (act.b === 1) state.tau = 0.0;
+  else state.tau += DT;
+  state.M[act.p] = Math.min(0.95, state.M[act.p] + 0.02 * DT);
+  state.p_prev = act.p;
+}
+
+// ---------------------------------------------------------------------------
+// Three.js ceramic head + eyes
+// ---------------------------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0d10);
+scene.fog = new THREE.Fog(0x0b0d10, 1.8, 6.5);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(0, 0.04, 0.72);
+camera.lookAt(0, 0.02, 0);
+
+const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.55);
+scene.add(hemi);
+const key = new THREE.DirectionalLight(0xfff7ed, 1.35);
+key.position.set(0.45, 0.8, 1.1);
+scene.add(key);
+const fill = new THREE.DirectionalLight(0x93c5fd, 0.45);
+fill.position.set(-0.7, 0.2, 0.6);
+scene.add(fill);
+const rim = new THREE.DirectionalLight(0xffffff, 0.55);
+rim.position.set(0.1, 0.5, -1.2);
+scene.add(rim);
+// catchlight lamps near camera
+const catchL = new THREE.PointLight(0xffffff, 1.8, 3.0);
+catchL.position.set(-0.12, 0.12, 0.55);
+scene.add(catchL);
+const catchR = new THREE.PointLight(0xffffff, 1.1, 3.0);
+catchR.position.set(0.18, 0.08, 0.5);
+scene.add(catchR);
+
+const ceramicMat = new THREE.MeshStandardMaterial({
+  color: 0xe8ebe8, roughness: 0.0, roughnessRoughness: 0.72, roughnessMetalness: 0.08,
+  roughness: 0.62, flatShading: false,
+});
+const darkSocket = new THREE.MeshStandardMaterial({
+  color: 0x1a1d22, roughness: 0.9, metalness: 0.05,
+});
+
+const headRoot = new THREE.Group();
+scene.add(headRoot);
+
+function addSphere(parent, r, mat, x, y, z, sx=1, sy=1, sz=1) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 48, 36), mat);
+  m.position.set(x, y, z); m.scale.set(sx, sy, sz); parent.add(m); return m;
+}
+function addBox(parent, w, h, d, mat, x, y, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); parent.add(m); return m;
+}
+
+// Cranial vault
+addSphere(headRoot, 0.118, ceramicMat, 0, 0.04, -0.01, 0.92, 1.05, 1.0);
+// Jaw / lower face
+addSphere(headRoot, 0.09, ceramicMat, 0, -0.04, 0.01, 0.95, 0.85, 0.9);
+// Brow ridge
+addSphere(headRoot, 0.055, ceramicMat, 0, 0.055, 0.075, 1.55, 0.45, 0.55);
+// Nose bridge + tip
+addSphere(headRoot, 0.022, ceramicMat, 0, 0.01, 0.105, 0.55, 1.1, 0.9);
+addSphere(headRoot, 0.018, ceramicMat, 0, -0.012, 0.112, 0.85, 0.7, 0.95);
+// Cheekbones
+addSphere(headRoot, 0.04, ceramicMat, -0.055, -0.005, 0.06, 0.9, 0.75, 0.7);
+addSphere(headRoot, 0.04, ceramicMat, 0.055, -0.005, 0.06, 0.9, 0.75, 0.7);
+// Chin
+addSphere(headRoot, 0.03, ceramicMat, 0, -0.085, 0.05, 1.1, 0.7, 0.8);
+// Neck
+addSphere(headRoot, 0.05, ceramicMat, 0, -0.145, -0.01, 0.85, 1.2, 0.9);
+
+// Eye sockets (recessed)
+const socketL = addSphere(headRoot, 0.032, darkSocket, -0.033, 0.028, 0.078, 1.15, 0.95, 0.55);
+const socketR = addSphere(headRoot, 0.032, darkSocket, 0.033, 0.028, 0.078, 1.15, 0.95, 0.55);
+
+const IPD = 0.066;
+const eyeGroupL = new THREE.Group(); eyeGroupL.position.set(-IPD/2, 0.028, 0.092); headRoot.add(eyeGroupL);
+const eyeGroupR = new THREE.Group(); eyeGroupR.position.set(IPD/2, 0.028, 0.092); headRoot.add(eyeGroupR);
+
+function makeEye(parent) {
+  const g = new THREE.Group(); parent.add(g);
+  // sclera
+  const sclera = new THREE.Mesh(
+    new THREE.SphereGeometry(0.0185, 40, 32),
+    new THREE.MeshStandardMaterial({ color: 0xf5f5f2, roughness: 0.35, metalness: 0.0 })
+  );
+  g.add(sclera);
+  // iris disk
+  const iris = new THREE.Mesh(
+    new THREE.CircleGeometry(0.0082, 48),
+    new THREE.MeshStandardMaterial({ color: 0x3b5b7a, roughness: 0x1e3a5f, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide })
+  );
+  iris.position.z = 0.0162; g.add(iris);
+  // pupil
+  const pupil = new THREE.Mesh(
+    new THREE.CircleGeometry(0.0036, 32),
+    new THREE.MeshBasicMaterial({ color: 0x050608, side: THREE.DoubleSide })
+  );
+  pupil.position.z = 0.0166; g.add(pupil);
+  // cornea shell
+  const cornea = new THREE.Mesh(
+    new THREE.SphereGeometry(0.0192, 40, 32, 0, Math.PI * 2, 0, Math.PI * 0.48),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xffffff, transmission: 0.92, thickness: 0.01, ior: 1.376,
+      roughness: 0.05, metalness: 0.0, transparent: true, opacity: 0.55,
+      clearcoat: 1.0, clearcoatRoughness: 0.05,
+    })
+  );
+  cornea.rotation.x = Math.PI / 2; // front hemisphere toward +Z via later orientation
+  // Keep cornea as front bulge along +Z of eye local
+  cornea.rotation.set(-Math.PI / 2, 0, 0);
+  cornea.position.z = 0.001; g.add(cornea);
+  return { group: g, iris, pupil, sclera };
+}
+const eyeL = makeEye(eyeGroupL);
+const eyeR = makeEye(eyeGroupR);
+
+// Eyelids
+function makeLid(side) {
+  const group = new THREE.Group();
+  group.position.set(side * IPD/2, 0.028, 0.095);
+  headRoot.add(group);
+  const upper = new THREE.Mesh(
+    new THREE.SphereGeometry(0.021, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    ceramicMat.clone()
+  );
+  upper.scale.set(1.15, 0.55, 0.85);
+  upper.rotation.x = Math.PI; // dome down initially? we'll animate open amount
+  const upperPivot = new THREE.Group();
+  upperPivot.add(upper);
+  upper.position.set(0, 0.0, 0);
+  group.add(upperPivot);
+
+  const lower = new THREE.Mesh(
+    new THREE.SphereGeometry(0.019, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.45),
+    ceramicMat.clone()
+  );
+  lower.scale.set(1.1, 0.4, 0.75);
+  const lowerPivot = new THREE.Group();
+  lowerPivot.add(lower);
+  group.add(lowerPivot);
+  return { group, upperPivot, lowerPivot, upper, lower };
+}
+const lidL = makeLid(-1);
+const lidR = makeLid(1);
+
+// Head physics state
+const headPhys = {
+  yaw: 0, pitch: 0, roll: 0,
+  yawVel: 0, pitchVel: 0,
+  // eye local angles (world gaze - head) in rad
+  eyeYawL: 0, eyePitchL: 0,
+  eyeYawR: 0, eyePitchR: 0,
+  // filtered vergence
+  vergence: 0,
+  // ballistic saccade
+  saccadeT: 1, saccadeDur: 0.08,
+  fromYawL: 0, fromPitchL: 0, fromYawR: 0, fromPitchR: 0,
+  toYawL: 0, toPitchL: 0, toYawR: 0, toPitchR: 0,
+  // blink
+  blinkPhase: 0, // 0 idle, 1 closing, 2 opening
+  blinkT: 0,
+  lidOpen: 1.0,
+  // microjitter
+  jitterYaw: 0, jitterPitch: 0,
+  pupilScale: 1.0,
+  lastP: 0,
+};
+
+function smoothstep(t) {
+  t = Math.max(0, Math.min(1, t));
+  return t * t * (3 - 2 * t);
+}
+function sCurve(t) {
+  // smoother ballistic
+  t = Math.max(0, Math.min(1, t));
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function worldToEyeAngles(target, eyeWorldPos, headYaw, headPitch) {
+  // target in world; eye at eyeWorldPos; head facing +Z with yaw/pitch
+  const local = target.clone().sub(eyeWorldPos);
+  // inverse head rotation (yaw around Y, pitch around X)
+  const cy = Math.cos(-headYaw), sy = Math.sin(-headYaw);
+  const cp = Math.cos(-headPitch), sp = Math.sin(-headPitch);
+  let x = local.x, y = local.y, z = local.z;
+  // yaw
+  let x1 = cy * x + sy * z;
+  let z1 = -sy * x + cy * z;
+  // pitch
+  let y2 = cp * y - sp * z1;
+  let z2 = sp * y + cp * z1;
+  const yaw = Math.atan2(x1, Math.max(1e-6, z2));
+  const pitch = Math.atan2(y2, Math.hypot(x1, z2));
+  return { yaw, pitch };
+}
+
+function applyEmotionVisuals(dt) {
+  const e = EMOTIONS[emotionIdx];
+  // subtle material / lid bias
+  let browBias = 0, lidBias = 0, pupilBias = 1, tint = 0xe8ebe8;
+  if (e === "生气") { browBias = -0.08; lidBias = -0.12; pupilBias = 0.85; tint = 0xe7e2df; }
+  else if (e === "危险") { browBias = -0.05; lidBias = 0.05; pupilBias = 1.2; tint = 0xe9e6e2; }
+  else if (e === "疲惫") { browBias = 0.04; lidBias = -0.22; pupilBias = 0.9; tint = 0xddd9d4; }
+  ceramicMat.color.setHex(tint);
+  return { browBias, lidBias, pupilBias };
+}
+
+function updateHeadEyes(dt, now) {
+  const emo = applyEmotionVisuals(dt);
+  const p = state.p_t;
+  const target = state.target3D[p].clone();
+
+  // Desired world gaze angles (from head origin toward target)
+  const desiredYaw = Math.atan2(target.x, target.z);
+  const desiredPitch = Math.atan2(target.y, Math.hypot(target.x, target.z));
+
+  // Head only follows if eccentricity > 15 deg
+  const eyeOnlyYaw = desiredYaw - headPhys.yaw;
+  const eyeOnlyPitch = desiredPitch - headPhys.pitch;
+  const ecc = Math.hypot(eyeOnlyYaw, eyeOnlyPitch) * 180 / Math.PI;
+  let headTargetYaw = headPhys.yaw;
+  let headTargetPitch = headPhys.pitch;
+  if (ecc > 15) {
+    // follow partially so eyes stay within comfortable range ~ ±25°
+    const excess = (ecc - 15) / ecc;
+    headTargetYaw = headPhys.yaw + eyeOnlyYaw * excess * 0.65;
+    headTargetPitch = headPhys.pitch + eyeOnlyPitch * excess * 0.55;
+  }
+  // spring-damper
+  const k = 28, c = 10;
+  const ay = k * (headTargetYaw - headPhys.yaw) - c * headPhys.yawVel;
+  const ap = k * (headTargetPitch - headPhys.pitch) - c * headPhys.pitchVel;
+  headPhys.yawVel += ay * dt; headPhys.pitchVel += ap * dt;
+  headPhys.yaw += headPhys.yawVel * dt;
+  headPhys.pitch += headPhys.pitchVel * dt;
+
+  // Eye world positions after head pose
+  const hy = headPhys.yaw, hp = headPhys.pitch;
+  function eyeWorld(side) {
+    const lx = side * IPD / 2, ly = 0.028, lz = 0.092;
+    // rotate by head yaw/pitch
+    const cp = Math.cos(hp), sp = Math.sin(hp);
+    const cy = Math.cos(hy), sy = Math.sin(hy);
+    let y1 = cp * ly - sp * lz;
+    let z1 = sp * ly + cp * lz;
+    let x2 = cy * lx + sy * z1;
+    let z2 = -sy * lx + cy * z1;
+    return new THREE.Vector3(x2, y1, z2);
+  }
+  const eL = eyeWorld(-1), eR = eyeWorld(1);
+  const angL = worldToEyeAngles(target, eL, hy, hp);
+  const angR = worldToEyeAngles(target, eR, hy, hp);
+
+  // On gaze target change, start ballistic saccade
+  if (p !== headPhys.lastP) {
+    headPhys.lastP = p;
+    headPhys.saccadeT = 0;
+    headPhys.saccadeDur = 0.06 + Math.random() * 0.03; // 60-90ms
+    headPhys.fromYawL = headPhys.eyeYawL; headPhys.fromPitchL = headPhys.eyePitchL;
+    headPhys.fromYawR = headPhys.eyeYawR; headPhys.fromPitchR = headPhys.eyePitchR;
+    headPhys.toYawL = angL.yaw; headPhys.toPitchL = angL.pitch;
+    headPhys.toYawR = angR.yaw; headPhys.toPitchR = angR.pitch;
+  } else {
+    // update ballistic end during saccade (moving target) lightly
+    headPhys.toYawL = angL.yaw; headPhys.toPitchL = angL.pitch;
+    headPhys.toYawR = angR.yaw; headPhys.toPitchR = angR.pitch;
+  }
+
+  if (headPhys.saccadeT < 1) {
+    headPhys.saccadeT = Math.min(1, headPhys.saccadeT + dt / headPhys.saccadeDur);
+    const u = sCurve(headPhys.saccadeT);
+    headPhys.eyeYawL = headPhys.fromYawL + (headPhys.toYawL - headPhys.fromYawL) * u;
+    headPhys.eyePitchL = headPhys.fromPitchL + (headPhys.toPitchL - headPhys.fromPitchL) * u;
+    headPhys.eyeYawR = headPhys.fromYawR + (headPhys.toYawR - headPhys.fromYawR) * u;
+    headPhys.eyePitchR = headPhys.fromPitchR + (headPhys.toPitchR - headPhys.fromPitchR) * u;
+  } else {
+    // slow vergence blend + version snap via VOR residual
+    const alpha = 1 - Math.exp(-dt / 0.18);
+    // version average
+    const verYaw = 0.5 * (angL.yaw + angR.yaw);
+    const verPitch = 0.5 * (angL.pitch + angR.pitch);
+    // vergence half-angle
+    const verg = 0.5 * (angL.yaw - angR.yaw);
+    headPhys.vergence += (verg - headPhys.vergence) * alpha;
+    // microjitter during fixation
+    headPhys.jitterYaw += (Math.random() - 0.5) * 0.002;
+    headPhys.jitterPitch += (Math.random() - 0.5) * 0.002;
+    headPhys.jitterYaw *= 0.92; headPhys.jitterPitch *= 0.92;
+    const jY = THREE.MathUtils.clamp(headPhys.jitterYaw, -0.15 * Math.PI/180, 0.15 * Math.PI/180);
+    const jP = THREE.MathUtils.clamp(headPhys.jitterPitch, -0.15 * Math.PI/180, 0.15 * Math.PI/180);
+    headPhys.eyeYawL = verYaw + headPhys.vergence + jY;
+    headPhys.eyeYawR = verYaw - headPhys.vergence + jY;
+    headPhys.eyePitchL = verPitch + jP;
+    headPhys.eyePitchR = verPitch + jP;
+  }
+
+  // Blink state machine
+  if (state.b_t === 1 && headPhys.blinkPhase === 0) {
+    headPhys.blinkPhase = 1; headPhys.blinkT = 0;
+  }
+  if (headPhys.blinkPhase === 1) {
+    headPhys.blinkT += dt;
+    const u = Math.min(1, headPhys.blinkT / 0.075);
+    headPhys.lidOpen = 1 - sCurve(u);
+    if (u >= 1) { headPhys.blinkPhase = 2; headPhys.blinkT = 0; }
+  } else if (headPhys.blinkPhase === 2) {
+    headPhys.blinkT += dt;
+    const u = Math.min(1, headPhys.blinkT / 0.140);
+    headPhys.lidOpen = sCurve(u);
+    if (u >= 1) { headPhys.blinkPhase = 0; headPhys.lidOpen = 1; }
+  } else {
+    headPhys.lidOpen = 1;
+  }
+
+  // Lid follows pitch (looking down closes upper lid)
+  const pitchDeg = headPhys.eyePitchL * 180 / Math.PI;
+  const pitchLid = THREE.MathUtils.clamp((-pitchDeg) / 35, -0.25, 0.55);
+  const open = THREE.MathUtils.clamp(headPhys.lidOpen + emo.lidBias - Math.max(0, pitchLid) * 0.35, 0, 1);
+
+  // Apply transforms: head
+  headRoot.rotation.set(headPhys.pitch + emo.browBias * 0.15, headPhys.yaw, 0);
+
+  // Eyes: local rotation yaw(Y) pitch(X)
+  eyeL.group.rotation.set(-headPhys.eyePitchL, -headPhys.eyeYawL, 0);
+  eyeR.group.rotation.set(-headPhys.eyePitchR, -headPhys.eyeYawR, 0);
+
+  // Lids
+  const upperClose = (1 - open) * 0.9;
+  lidL.upperPivot.rotation.x = -0.15 - upperClose * 1.1 + pitchLid * 0.4;
+  lidR.upperPivot.rotation.x = -0.15 - upperClose * 1.1 + pitchLid * 0.4;
+  lidL.lowerPivot.rotation.x = 0.25 + (1 - open) * 0.35;
+  lidR.lowerPivot.rotation.x = 0.25 + (1 - open) * 0.35;
+  lidL.upper.visible = true; lidR.upper.visible = true;
+
+  // Pupil dilation with L_t / surprise / emotion
+  let dil = 1.0 + 0.25 * ((state.L_t - 0.15) / 0.75);
+  if (state.eventActive) dil += 0.12;
+  dil *= emo.pupilBias;
+  headPhys.pupilScale += (dil - headPhys.pupilScale) * Math.min(1, dt * 4);
+  const ps = headPhys.pupilScale;
+  eyeL.pupil.scale.set(ps, ps, 1);
+  eyeR.pupil.scale.set(ps, ps, 1);
+  eyeL.iris.scale.set(0.95 + 0.05 * ps, 0.95 + 0.05 * ps, 1);
+  eyeR.iris.scale.set(0.95 + 0.05 * ps, 0.95 + 0.05 * ps, 1);
+}
+
+window.addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight, false);
+});
+
+// ---------------------------------------------------------------------------
+// MediaPipe FaceLandmarker
+// ---------------------------------------------------------------------------
+let faceLandmarker = null;
+let lastVideoTime = -1;
+let prevGray = null;
+
+async function initFaceLandmarker() {
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+  faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+      delegate: "GPU",
+    },
+    runningMode: "VIDEO",
+    numFaces: 1,
+    outputFaceBlendshapes: false,
+    outputFacialTransformationMatrixes: false,
+  });
+}
+
+function lmXY(lm, idx, w, h) {
+  return { x: lm[idx].x, y: lm[idx].y, px: lm[idx].x * w, py: lm[idx].y * h };
+}
+
+function updatePerceptionFromFace(results, now) {
+  const w = cam.videoWidth || 640, h = cam.videoHeight || 480;
+  if (!results || !results.faceLandmarks || !results.faceLandmarks.length) {
+    state.faceSeen = false;
+    // gentle fallback to defaults
+    for (let i = 0; i < 6; i++) {
+      state.yaw[i] += (ANCHOR_DEFAULT_YAW[i] - state.yaw[i]) * 0.05;
+      state.pitch[i] += (ANCHOR_DEFAULT_PITCH[i] - state.pitch[i]) * 0.05;
+    }
+    return;
+  }
+  state.faceSeen = true;
+  const lm = results.faceLandmarks[0];
+  // MediaPipe: left eye outer 33, inner 133; right eye outer 263, inner 362
+  // iris centers if refine: 468 left iris, 473 right iris
+  const hasIris = lm.length > 473;
+  const leftEye = hasIris ? lmXY(lm, 468, w, h) : {
+    x: (lm[33].x + lm[133].x) / 2, y: (lm[33].y + lm[133].y) / 2
+  };
+  const rightEye = hasIris ? lmXY(lm, 473, w, h) : {
+    x: (lm[263].x + lm[362].x) / 2, y: (lm[263].y + lm[362].y) / 2
+  };
+  const mouth = { x: (lm[13].x + lm[14].x) / 2, y: (lm[13].y + lm[14].y) / 2 };
+
+  // Pixel IPD -> depth. Assume horizontal FOV ~60 deg for 640-wide face cam crop approximation
+  const ipdPx = Math.hypot((rightEye.x - leftEye.x) * w, (rightEye.y - leftEye.y) * h);
+  const assumedIPD = 0.063; // meters
+  const fovX = 60 * Math.PI / 180;
+  const fPx = (w / 2) / Math.tan(fovX / 2);
+  let z = (assumedIPD * fPx) / Math.max(1, ipdPx);
+  z = THREE.MathUtils.clamp(z, 0.3, 1.5);
+  state.userZ = state.userZ * 0.85 + z * 0.15;
+
+  // Map normalized face coords to head-relative gaze angles for robot looking at user
+  // Camera image: x=0 left, 1 right; mirrored preview but landmarks are in video space
+  // Convert face point to approximate world target in front of robot
+  function faceToWorld(nx, ny) {
+    // center of frame ~ looking at face center
+    const yawOff = (0.5 - nx) * 28; // deg, mirrored so user's left appears as robot looking left
+    const pitchOff = (0.42 - ny) * 22;
+    const yaw = yawOff * Math.PI / 180;
+    const pitch = pitchOff * Math.PI / 180;
+    const zz = state.userZ;
+    return new THREE.Vector3(
+      Math.sin(yaw) * zz,
+      Math.sin(pitch) * zz,
+      Math.cos(yaw) * Math.cos(pitch) * zz
+    );
+  }
+  state.target3D[0].copy(faceToWorld(leftEye.x, leftEye.y));
+  state.target3D[1].copy(faceToWorld(rightEye.x, rightEye.y));
+  state.target3D[2].copy(faceToWorld(mouth.x, mouth.y));
+  // background / infinity stay mostly fixed but depth aware
+  state.target3D[4].set(-0.9, 0.2, Math.max(1.6, state.userZ + 1.2));
+  state.target3D[5].set(-0.45, 0.4, 80);
+
+  // Update yaw/pitch tables used by utility dist()
+  for (let i = 0; i < 3; i++) {
+    const t = state.target3D[i];
+    state.yaw[i] = Math.atan2(t.x, t.z) * 180 / Math.PI;
+    state.pitch[i] = Math.atan2(t.y, Math.hypot(t.x, t.z)) * 180 / Math.PI;
+  }
+  state.yaw[4] = Math.atan2(state.target3D[4].x, state.target3D[4].z) * 180 / Math.PI;
+  state.pitch[4] = Math.atan2(state.target3D[4].y, Math.hypot(state.target3D[4].x, state.target3D[4].z)) * 180 / Math.PI;
+  state.yaw[5] = -25; state.pitch[5] = 20;
+}
+
+function updateMotionSalience() {
+  if (!cam.videoWidth) return;
+  const mw = motionCanvas.width, mh = motionCanvas.height;
+  motionCtx.save();
+  motionCtx.drawImage(cam, 0, 0, mw, mh);
+  motionCtx.restore();
+  const img = motionCtx.getImageData(0, 0, mw, mh);
+  const g = new Float32Array(mw * mh);
+  for (let i = 0, j = 0; i < img.data.length; i += 4, j++) {
+    g[j] = 0.299 * img.data[i] + 0.587 * img.data[i+1] + 0.114 * img.data[i+2];
+  }
+  let edgeMotion = 0, edgeCount = 0, peakX = 0.5, peakY = 0.4, peakVal = 0;
+  if (prevGray && prevGray.length === g.length) {
+    for (let y = 0; y < mh; y++) {
+      for (let x = 0; x < mw; x++) {
+        const idx = y * mw + x;
+        const d = Math.abs(g[idx] - prevGray[idx]);
+        const edge = (x < mw * 0.18 || x > mw * 0.82 || y < mh * 0.18 || y > mh * 0.82);
+        if (edge) {
+          edgeMotion += d; edgeCount++;
+          if (d > peakVal) { peakVal = d; peakX = x / mw; peakY = y / mh; }
+        }
+      }
+    }
+    const mean = edgeMotion / Math.max(1, edgeCount);
+    state.motionPeak = mean;
+    if (mean > 18) {
+      state.eventActive = true;
+      // mirrored mapping for world
+      const world = (() => {
+        const yawOff = (0.5 - peakX) * 40;
+        const pitchOff = (0.42 - peakY) * 30;
+        const yaw = yawOff * Math.PI / 180;
+        const pitch = pitchOff * Math.PI / 180;
+        const zz = Math.max(0.35, state.userZ * 0.75);
+        return new THREE.Vector3(Math.sin(yaw) * zz, Math.sin(pitch) * zz, Math.cos(yaw) * Math.cos(pitch) * zz);
+      })();
+      state.target3D[3].copy(world);
+      state.yaw[3] = Math.atan2(world.x, world.z) * 180 / Math.PI;
+      state.pitch[3] = Math.atan2(world.y, Math.hypot(world.x, world.z)) * 180 / Math.PI;
+    } else if (mean < 8) {
+      state.eventActive = false;
+    }
+  }
+  prevGray = g;
+}
+
+// ---------------------------------------------------------------------------
+// Web Audio VAD
+// ---------------------------------------------------------------------------
+let audioCtx = null, analyser = null, micSource = null;
+const rmsBuf = new Float32Array(1024);
+let speakingSmooth = 0;
+
+function initAudio(stream) {
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  micSource = audioCtx.createMediaStreamSource(stream);
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 2048;
+  micSource.connect(analyser);
+}
+
+function updateAudio(now) {
+  if (!analyser) return;
+  analyser.getFloatTimeDomainData(rmsBuf);
+  let sum = 0;
+  for (let i = 0; i < rmsBuf.length; i++) sum += rmsBuf[i] * rmsBuf[i];
+  const rms = Math.sqrt(sum / rmsBuf.length);
+  state.rms = rms;
+  const speakingNow = rms > 0.02;
+  speakingSmooth = speakingSmooth * 0.8 + (speakingNow ? 1 : 0) * 0.2;
+  const was = state.speaking;
+  state.speaking = speakingSmooth > 0.45;
+  if (was && !state.speaking) state.lastSpeechEnd = now;
+}
+
+// ---------------------------------------------------------------------------
+// Main loops
+// ---------------------------------------------------------------------------
+let running = false;
+let lastDec = 0;
+let lastHud = 0;
+
+function renderLoop(ts) {
+  if (!running) { requestAnimationFrame(renderLoop); return; }
+  const now = ts / 1000;
+  const dt = Math.min(0.05, Math.max(0.001, (renderLoop._prev ? (ts - renderLoop._prev) : 16) / 1000));
+  renderLoop._prev = ts;
+
+  // perception ~ every frame but decision 30Hz
+  if (faceLandmarker && cam.readyState >= 2) {
+    const vt = cam.currentTime;
+    if (vt !== lastVideoTime) {
+      lastVideoTime = vt;
+      try {
+        const results = faceLandmarker.detectForVideo(cam, performance.now());
+        updatePerceptionFromFace(results, now);
+      } catch (e) { /* keep going */ }
+      updateMotionSalience();
+    }
+  }
+  updateAudio(now);
+
+  if (now - lastDec >= DT) {
+    lastDec = now;
+    decisionStep(now);
+  }
+  updateHeadEyes(dt, now);
+  renderer.render(scene, camera);
+
+  if (now - lastHud > 0.25) {
+    lastHud = now;
+    hud.textContent = `p=${state.p_t} b=${state.b_t}  L=${state.L_t.toFixed(2)}\n` +
+      `z=${state.userZ.toFixed(2)}m face=${state.faceSeen ? "Y" : "N"}\n` +
+      `speak=${state.speaking ? "Y" : "N"} mot=${state.motionPeak.toFixed(1)}\n` +
+      `blink τ=${state.tau.toFixed(2)}s  emo=${EMOTIONS[emotionIdx]}`;
+  }
+  requestAnimationFrame(renderLoop);
+}
+requestAnimationFrame(renderLoop);
+
+async function startAll() {
+  errorBox.style.display = "none";
+  startBtn.disabled = true;
+  startBtn.textContent = "请求权限中…";
+  statusEl.textContent = "正在请求摄像头与麦克风权限…";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: true,
+    });
+    cam.setAttribute("playsinline", "");
+    cam.setAttribute("muted", "");
+    cam.setAttribute("autoplay", "");
+    cam.muted = true;
+    cam.srcObject = stream;
+    await cam.play();
+    initAudio(stream);
+    if (audioCtx.state === "suspended") await audioCtx.resume();
+    statusEl.textContent = "加载 FaceLandmarker 模型…";
+    await initFaceLandmarker();
+    running = true;
+    startBtn.textContent = "已启动 · 实时运行中";
+    startBtn.classList.add("running");
+    statusEl.textContent = "运行中：V1.1 效用决策 + 陶瓷白模 60fps。按住「思考」拉满认知负荷；点「情绪」切换。";
+  } catch (err) {
+    startBtn.disabled = false;
+    startBtn.textContent = "启动摄像头与麦克风";
+    const name = err && err.name ? err.name : "Error";
+    showError(`无法打开摄像头/麦克风：${name} — ${err && err.message ? err.message : err}`);
+    statusEl.textContent = "权限被拒绝或设备不可用。请在系统设置中允许浏览器使用摄像头与麦克风，并确认在 HTTPS 下打开。";
+  }
+}
+startBtn.addEventListener("click", startAll);
+
+// Idle subtle animation before start
+(function idleAnim() {
+  if (!running) {
+    headPhys.yaw = Math.sin(performance.now() / 1800) * 0.04;
+    headPhys.pitch = Math.sin(performance.now() / 2200) * 0.02;
+    headRoot.rotation.set(headPhys.pitch, headPhys.yaw, 0);
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(idleAnim);
+})();
+</script>
+</body>
+</html>
